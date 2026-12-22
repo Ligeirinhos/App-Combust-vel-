@@ -191,6 +191,13 @@
                             <option value="receita">💰 Receita</option>
                         </select>
                     </div>
+                    <div class="form-group" id="grupoVeiculo">
+                        <label>Veículo</label>
+                        <select id="veiculoRegistro" onchange="atualizarInfoMediaDespesa()" style="background:var(--bg); color:var(--text); border:1px solid var(--border); padding:8px; border-radius:8px; width:100%;">
+                            <option value="Moto">🏍️ Moto</option>
+                            <option value="Carro">🚗 Carro</option>
+                        </select>
+                    </div>
                     <div class="form-grid" id="formDinamico"></div>
                     <button class="btn-primary btn-small" onclick="salvarRegistro()" style="margin-top:12px;">💾 Salvar</button>
                 </div>
@@ -472,6 +479,8 @@
                 html = `<div class="form-group"><label>Data e Hora</label><input type="datetime-local" id="data_rec" required></div><div class="form-group"><label>Km</label><input type="number" id="km_rec" required></div><div class="form-group"><label>Valor</label><input type="number" step="0.01" id="valorRec" required></div><div class="form-group"><label>🏢 Estabelecimento</label><select id="tipoReceitaSelect" onchange="toggleTipoOutro()">${opts}</select><input type="text" id="tipoReceitaOutro" placeholder="Digite o nome" style="display:none; margin-top:4px;"></div>`;
             }
             container.innerHTML = html;
+            // receita é sempre da moto (o Dashboard só soma receitas da moto)
+            document.getElementById('grupoVeiculo').style.display = tipo === 'receita' ? 'none' : 'block';
             const agora = new Date();
             const offset = agora.getTimezoneOffset();
             const local = new Date(agora.getTime() - offset * 60000);
@@ -524,10 +533,10 @@
             if (snap.exists()) {
                 snap.forEach(child => {
                     const d = child.val();
-                    if (d.uid === currentUser.uid && d.veiculo === VEICULO_MOTO && d.categoria === categoria) despesasCategoria.push(d);
+                    if (d.uid === currentUser.uid && d.veiculo === document.getElementById('veiculoRegistro').value && d.categoria === categoria) despesasCategoria.push(d);
                 });
             }
-            if (despesasCategoria.length === 0) { infoDiv.innerHTML = '<span>📊 Nenhuma despesa anterior dessa categoria para a moto.</span>'; return; }
+            if (despesasCategoria.length === 0) { infoDiv.innerHTML = '<span>📊 Nenhuma despesa anterior dessa categoria para este veículo.</span>'; return; }
             despesasCategoria.sort((a, b) => new Date(a.data) - new Date(b.data));
             const ultima = despesasCategoria[despesasCategoria.length - 1];
             const kmRodados = kmAtual - ultima.km;
@@ -546,10 +555,15 @@
         window.salvarRegistro = async function() {
             if (!currentUser) return alert('Faça login primeiro.');
             if (document.getElementById('precoLitro') || document.getElementById('litros') || document.getElementById('valorAbast')) {
-                calcularAbastecimento('litros');
+                calcularAbastecimento(document.getElementById('litros').value ? 'litros' : 'valor');
             }
+            const vazio = [...document.querySelectorAll('#formDinamico [required]')].some(el => !el.value.trim());
+            if (vazio) return alert('Preencha data, km e os demais campos obrigatórios.');
+            if (document.getElementById('litros') && (!Number(document.getElementById('litros').value) || !Number(document.getElementById('valorAbast').value))) return alert('Preencha pelo menos 2 destes: preço, litros e valor.');
+            if (['categoria', 'tipoReceita'].some(n => document.getElementById(n + 'Select')?.value === 'Outro' && !document.getElementById(n + 'Outro').value.trim())) return alert('Digite o nome no campo "Outro".');
             const tipo = document.getElementById('tipoRegistro').value;
-            let dados = { uid: currentUser.uid, veiculo: VEICULO_MOTO };
+            const veiculo = tipo === 'receita' ? VEICULO_MOTO : document.getElementById('veiculoRegistro').value;
+            let dados = { uid: currentUser.uid, veiculo };
             try {
                 if (tipo === 'abastecimento') {
                     const precoLitro = document.getElementById('precoLitro');
@@ -572,6 +586,7 @@
                 const colecao = tipo === 'abastecimento' ? 'abastecimentos' : tipo === 'despesa' ? 'despesas' : 'receitas';
                 await set(push(ref(db, colecao)), dados);
                 alert('✅ Registro salvo!');
+                document.getElementById('veiculoRegistro').value = VEICULO_MOTO;
                 atualizarFormulario();
                 if (document.getElementById('tab-historico').classList.contains('active')) renderHistorico();
                 if (document.getElementById('tab-dashboard').classList.contains('active')) carregarDashboard();
@@ -701,6 +716,8 @@
                 const tipoOut = document.getElementById(`edit-tipo-outro-${id}`);
                 at['tipo'] = tipoSel.value === 'Outro' ? tipoOut.value : tipoSel.value;
             }
+            const obrigatorios = ['data', 'km', 'valor'].map(n => document.getElementById(`edit-${n}-${id}`));
+            if (obrigatorios.some(el => el && !el.value)) return alert('Data, km e valor não podem ficar vazios.');
             await update(ref(db, `${colecao}/${id}`), at);
             alert('✅ Alterações salvas!');
             renderHistorico();
@@ -769,14 +786,8 @@
             }
             document.getElementById('consumoMedio').textContent = `${consumoMedio.toFixed(2)} km/l`;
 
-            let autonomia = 0;
-            if (consumoMedio > 0 && abastMoto.length > 0) {
-                const ultimoAbast = abastMoto.reduce((a,b) => new Date(a.data) > new Date(b.data) ? a : b);
-                autonomia = Math.round(consumoMedio * ultimoAbast.litros);
-            } else if (abastMoto.length > 0) {
-                const ultimoAbast = abastMoto.reduce((a,b) => new Date(a.data) > new Date(b.data) ? a : b);
-                autonomia = Math.round((ultimoAbast.litros / CAPACIDADE_TANQUE) * CAPACIDADE_TANQUE);
-            }
+            // autonomia com o tanque cheio
+            const autonomia = Math.round(consumoMedio * CAPACIDADE_TANQUE);
             document.getElementById('autonomia').textContent = `${autonomia} km`;
 
             function getPeriodos(dataStr) {
@@ -971,8 +982,8 @@
             amanha.setDate(hoje.getDate() + 1);
 
             if (periodoBtn === 'personalizado') {
-                if (dataInicioInput) dataInicio = new Date(dataInicioInput);
-                if (dataFimInput) dataFim = new Date(dataFimInput);
+                if (dataInicioInput) dataInicio = new Date(dataInicioInput + 'T00:00');
+                if (dataFimInput) dataFim = new Date(dataFimInput + 'T00:00');
                 if (dataFim) dataFim.setDate(dataFim.getDate() + 1);
             } else {
                 switch(periodoBtn) {
